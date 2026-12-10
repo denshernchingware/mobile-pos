@@ -1,0 +1,90 @@
+<?php
+namespace App\Filament\Pages;
+
+use App\Actions\PostTillEntry;
+use App\Enums\ShopRole;
+use App\Models\ShopSetting;
+use App\Models\TillDay;
+use App\Models\User;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
+use Filament\Pages\Page;
+use Filament\Schemas\Schema;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
+
+class TillRegister extends Page
+{
+    protected static string | \UnitEnum | null $navigationGroup = \App\Filament\SidebarGroups::SALES;
+
+    protected static string | \BackedEnum | null $navigationIcon = \Filament\Support\Icons\Heroicon::OutlinedBanknotes;
+
+    protected static ?int $navigationSort = 30;
+
+    protected static ?string $navigationLabel = 'Till Register';
+
+    protected string $view = 'filament.pages.till-register';
+    public ?array $data = [];
+
+    #[Locked]
+    public string $submissionId;
+
+    public static function canAccess(): bool
+    {
+        $actor = filament()->auth()->user();
+
+        return $actor instanceof User && $actor->is_active
+            && in_array($actor->role, [ShopRole::Owner, ShopRole::Shopkeeper], true);
+    }
+
+    public function mount(): void
+    {
+        abort_unless(static::canAccess(), 403);
+        $this->resetEntry();
+    }
+
+    private function resetEntry(): void
+    {
+        $this->submissionId = (string) Str::uuid();
+        $timezone = ShopSetting::find(ShopSetting::ID)?->timezone;
+        $this->form->fill($timezone ? ['local_time' => now($timezone)->format('Y-m-d H:i')] : null);
+    }
+
+    public function form(Schema $schema): Schema
+    {
+        return $schema->components([
+            Select::make('kind')->label('Entry type')->options(['opening' => 'Opening cash'] + PostTillEntry::KINDS)->required(),
+            TextInput::make('amount_minor')->label('Amount (minor units)')->integer()->minValue(0)->maxValue(999999999999999)->required(),
+            TextInput::make('local_time')->label('Date and time (YYYY-MM-DD HH:mm)')->required()
+                ->helperText(fn () => 'Shop timezone: '.(ShopSetting::find(ShopSetting::ID)?->timezone ?? 'not configured')),
+            TextInput::make('description')->maxLength(250)->helperText('Required for additions, withdrawals and bank deposits.'),
+        ])->statePath('data');
+    }
+
+    public function save(PostTillEntry $action): void
+    {
+        abort_unless(static::canAccess(), 403);
+        try {
+            $action->handle(filament()->auth()->user(), $this->form->getState() + ['submission_id' => $this->submissionId]);
+        } catch (ValidationException $exception) {
+            throw ValidationException::withMessages(
+                collect($exception->errors())->mapWithKeys(fn ($errors, $key) => ['data.'.$key => $errors])->all(),
+            );
+        }
+
+        $this->resetEntry();
+        Notification::make()->title('Till entry recorded')->success()->send();
+    }
+
+    protected function getViewData(): array
+    {
+        abort_unless(static::canAccess(), 403);
+        $settings = ShopSetting::find(ShopSetting::ID);
+        $date = $settings?->timezone ? now($settings->timezone)->toDateString() : null;
+        $till = $date ? TillDay::query()->where('business_date', $date)->first() : null;
+
+        return ['till' => $till, 'currency' => $settings?->currency, 'today' => $date];
+    }
+}
