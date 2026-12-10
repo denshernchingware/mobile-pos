@@ -73,7 +73,7 @@ class RecordAdjustment extends Page
             TextInput::make('original_movement_id')->label('Original manual movement ID')->integer()->minValue(1)
                 ->visible(fn (Get $get) => $get('kind') === 'cash')->required(fn (Get $get) => $get('kind') === 'cash'),
             TextInput::make('correct_amount_minor')->label('Correct absolute amount (minor units)')->integer()->minValue(0)
-                ->helperText('Use 0 to cancel the original. Do not include an amount that was already reflected in the opening count.')
+                ->helperText('Enter the corrected amount in the original movement currency. Use 0 to cancel it. Do not include cash already reflected in the opening count.')
                 ->visible(fn (Get $get) => $get('kind') === 'cash')->required(fn (Get $get) => $get('kind') === 'cash'),
             TextInput::make('local_time')->label('Adjustment date and time (YYYY-MM-DD HH:mm)')->required(),
             Textarea::make('reason')->required()->maxLength(500),

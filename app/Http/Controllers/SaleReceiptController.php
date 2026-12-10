@@ -23,7 +23,7 @@ final class SaleReceiptController
 
         return $pdf->download('filament.pages.sale-receipt-pdf', [
             'sale' => $sale, 'label' => $sale->receipt_label ?? $settings->till_label ?? config('app.name'),
-            'currency' => $settings->currency ?? 'Unconfigured currency',
+            'currency' => $sale->tender_currency !== null ? 'USD' : ($settings->currency ?? 'Unconfigured currency'),
             'localDateTime' => CarbonImmutable::parse($sale->occurred_at, 'UTC')->setTimezone($zone)->format('Y-m-d H:i').' ('.$zone.')',
             'method' => PaymentMethod::options()[$sale->payment_method->value],
             'reversal' => $reversal,

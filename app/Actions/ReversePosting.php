@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Enums\PostingCurrency;
 use App\Models\CashMovement;
 use App\Models\InventoryMovement;
 use App\Models\OperatingExpense;
@@ -13,6 +14,7 @@ use App\Models\StockReceipt;
 use App\Models\User;
 use App\Support\ClosedBusinessDay;
 use App\Support\InventoryValuation;
+use App\Support\NativeTill;
 use App\Support\ShopPostingTime;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -101,6 +103,18 @@ final class ReversePosting
                 throw ValidationException::withMessages(['confirm_cross_day_cash'=>'Confirm the cash effect is not already reflected in the current opening count.']);
             }
             $till = $cash ? PostTillEntry::requireOpenTill($day,$utc) : null;
+            $nativeCash = [];
+            if ($cash?->currency === PostingCurrency::ZWG->value) {
+                NativeTill::assertEnabled($settings, 'original_id');
+                if ($till->opening_zwg_minor === null) {
+                    throw ValidationException::withMessages(['original_id' => 'The correction day must have a ZiG opening count.']);
+                }
+                if ($cash->native_amount_delta_minor === null || $cash->exchange_rate_snapshot === null) {
+                    throw new \LogicException('A ZiG cash reversal requires the original native cash and rate snapshot.');
+                }
+                $nativeCash = ['currency'=>$cash->currency, 'native_amount_delta_minor'=>-$cash->native_amount_delta_minor,
+                    'exchange_rate_snapshot'=>$cash->exchange_rate_snapshot];
+            }
             $common = ['actor_id'=>$actor->id,'occurred_at'=>$utc,'recorded_at'=>now('UTC')->format('Y-m-d H:i:s')];
             $reversalType = $kind.'_reversal';
 
@@ -118,11 +132,20 @@ final class ReversePosting
 
             if ($till) {
                 $till->movements()->create($common + ['kind'=>$reversalType,'source_type'=>$reversalType,'source_id'=>$reversalId,
-                    'amount_delta_minor'=>-$cash->amount_delta_minor, 'description'=>'Reversal of movement #'.$cash->id]);
+                    'amount_delta_minor'=>-$cash->amount_delta_minor, 'description'=>'Reversal of movement #'.$cash->id] + $nativeCash);
             }
 
             if ($replacementData !== null) {
                 $replacementInput = ['submission_id'=>$submission,'local_time'=>$data['local_time']] + $replacementData;
+                if ($kind === 'sale' && $original->tender_currency !== null) {
+                    $replacementInput['tender_currency'] ??= $original->tender_currency;
+                    $replacementInput['payment_method'] ??= $original->payment_method->value;
+                }
+                if ($kind === 'operating_expense' && $original->payment_currency !== null) {
+                    $replacementInput['payment_currency'] ??= $original->payment_currency;
+                    $replacementInput['payment_channel'] ??= $original->payment_channel;
+                    $replacementInput['payment_source'] ??= $original->payment_source;
+                }
                 if ($kind === 'stock_receipt') {
                     if ($original->purchase_id) {
                         $replacementInput['purchase_id'] = $original->purchase_id;
@@ -133,7 +156,7 @@ final class ReversePosting
                 }
                 try {
                     $replacement = match ($kind) {
-                    'sale'=>app(PostSale::class)->handle($actor,$replacementInput),
+                    'sale'=>app(PostSale::class)->replace($actor,$replacementInput,$original),
                     'stock_receipt'=>app(PostStockReceipt::class)->handle($actor,$replacementInput),
                     'operating_expense'=>app(PostOperatingExpense::class)->handle($actor,$replacementInput),
                 };
@@ -148,7 +171,7 @@ final class ReversePosting
             $reversal = PostingReversal::query()->findOrFail($reversalId);
             $this->audit->handle($actor,$reversalType.'.posted','posting_reversal',$reversalId,$occurred,$settings->timezone,
                 before: ['original_type'=>$kind,'original_id'=>$originalId,'total_minor'=>$reversal->total_minor],
-                after: ['replacement_id'=>$reversal->replacement_id,'stock_movement_count'=>$movements->count(),'cash_delta_minor'=>$cash ? -$cash->amount_delta_minor : null],reason:$reason);
+                after: ['replacement_id'=>$reversal->replacement_id,'stock_movement_count'=>$movements->count(),'cash_delta_minor'=>$cash ? -$cash->amount_delta_minor : null] + $nativeCash,reason:$reason);
 
             return $reversal;
         }, 3);

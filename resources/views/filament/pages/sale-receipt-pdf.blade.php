@@ -22,7 +22,12 @@ Declared payment method: {{ $method }}</p>
 @if ($reversal->replacement_id) Replacement: SALE-{{ $reversal->replacement_id }}. @endif
 </p>
 @endif
-<p class="note">Amounts are in {{ $currency }} minor units. Payment method is recorded, not processed by this app.</p>
+@if ($sale->tender_currency)
+<p>Recorded tender: {{ $sale->native_tender_minor }} {{ $sale->tender_currency }} minor units.
+@if ($sale->tender_currency === 'ZWG') Saved exchange rate: 1 USD = {{ $sale->exchange_rate_snapshot['quote_per_base'] }} ZWG. @endif
+</p>
+@endif
+<p class="note">Item prices and total below are in {{ $currency }} minor units. Payment method is recorded, not processed by this app.</p>
 <table>
 <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Line total</th></tr></thead>
 <tbody>

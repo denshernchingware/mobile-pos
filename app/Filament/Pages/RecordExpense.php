@@ -3,7 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Actions\PostOperatingExpense;
-use App\Enums\ShopRole;
+use App\Enums\{PaymentMethod, ShopRole};
 use App\Models\ShopSetting;
 use App\Models\User;
 use Filament\Forms\Components\Select;
@@ -48,7 +48,7 @@ class RecordExpense extends Page
     {
         $this->submissionId = (string) Str::uuid();
         $timezone = ShopSetting::find(ShopSetting::ID)?->timezone;
-        $this->form->fill($timezone ? ['local_time' => now($timezone)->format('Y-m-d H:i')] : null);
+        $this->form->fill($timezone ? ['local_time' => now($timezone)->format('Y-m-d H:i'), 'payment_currency' => 'USD'] : null);
     }
 
     public function form(Schema $schema): Schema
@@ -56,11 +56,20 @@ class RecordExpense extends Page
         return $schema->components([
             Select::make('category')->options(PostOperatingExpense::CATEGORIES)->required(),
             Select::make('payment_source')->options(PostOperatingExpense::SOURCES)->required(),
-            TextInput::make('amount_minor')->label('Amount (minor units)')->integer()->minValue(1)->maxValue(999999999999999)->required(),
+            Select::make('payment_currency')->label('Currency actually paid')->options(['USD'=>'USD','ZWG'=>'ZiG (ZWG)'])
+                ->required()->visible(fn (): bool => $this->showsNativeTender()),
+            Select::make('payment_channel')->label('Payment channel')->options(fn () => PaymentMethod::optionsForPosting($this->showsNativeTender()))
+                ->required()->visible(fn (): bool => $this->showsNativeTender()),
+            TextInput::make('amount_minor')->label(fn (): string => $this->showsNativeTender() ? 'Actual amount paid (selected currency minor units)' : 'Amount (minor units)')->integer()->minValue(1)->maxValue(999999999999999)->required(),
             TextInput::make('local_time')->label('Paid at (YYYY-MM-DD HH:mm)')->required()
                 ->helperText(fn () => 'Shop timezone: '.(ShopSetting::find(ShopSetting::ID)?->timezone ?? 'not configured')),
             TextInput::make('description')->required()->maxLength(250),
         ])->statePath('data');
+    }
+
+    private function showsNativeTender(): bool
+    {
+        return \App\Support\NativeTill::enabled(ShopSetting::find(ShopSetting::ID));
     }
 
     public function save(PostOperatingExpense $action): void

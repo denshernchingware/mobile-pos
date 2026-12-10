@@ -16,7 +16,8 @@ class Sale extends Model
 
     protected function casts(): array
     {
-        return ['payment_method' => PaymentMethod::class, 'total_minor' => 'integer', 'cost_minor' => 'integer'];
+        return ['payment_method' => PaymentMethod::class, 'total_minor' => 'integer', 'cost_minor' => 'integer',
+            'native_tender_minor' => 'integer', 'exchange_rate_snapshot' => 'array'];
     }
 
     public function getReferenceAttribute(): string

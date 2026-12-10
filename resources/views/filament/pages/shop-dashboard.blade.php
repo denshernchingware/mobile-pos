@@ -113,7 +113,7 @@
             <div class="pos-dashboard-charts">
                 <x-filament::section heading="Declared payment mix">
                     @php
-                        $palette=['#b45309','#2563eb','#15803d','#7e22ce','#be123c'];
+                        $palette=['#b45309','#2563eb','#15803d','#7e22ce','#be123c','#0e7490','#a16207'];
                         $positive=array_filter($kpis['method'],fn ($value)=>$value->isPositive());
                         $positiveTotal=array_sum(array_map(fn ($v)=>(float)(string)$v,$positive));
                         $offset=0.0;

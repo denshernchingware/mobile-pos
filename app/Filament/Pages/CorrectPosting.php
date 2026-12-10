@@ -65,8 +65,16 @@ class CorrectPosting extends Page
             Toggle::make('confirm_cross_day_cash')->label('Prior-day cash effect is not already reflected in the current opening count'),
             Toggle::make('replace')->label('Post a replacement after reversing')->live(),
             Group::make()->schema([
-                Select::make('payment_method')->label('Declared payment method')->options(PaymentMethod::options())
+                Select::make('payment_method')->label('Declared payment method')->options(fn () => PaymentMethod::optionsForPosting($this->showsNativeTender()))
                     ->visible(fn (Get $get) => $get('../original_type') === 'sale')->required(),
+                Select::make('tender_currency')->label('Replacement sale tender currency (blank retains the original)')->options(['USD'=>'USD','ZWG'=>'ZiG (ZWG)'])
+                    ->helperText('ZiG replacements must keep the original tender currency and USD subtotal. To reprice, reverse first and use Record Sale to confirm a new tender.')
+                    ->visible(fn (Get $get) => $get('../original_type') === 'sale' && $this->showsNativeTender()),
+                Select::make('payment_currency')->label('Replacement expense currency (blank retains the original)')->options(['USD'=>'USD','ZWG'=>'ZiG (ZWG)'])
+                    ->visible(fn (Get $get) => $get('../original_type') === 'operating_expense' && $this->showsNativeTender()),
+                Select::make('payment_channel')->label('Replacement expense channel (blank retains the original)')
+                    ->options(fn () => PaymentMethod::optionsForPosting($this->showsNativeTender()))
+                    ->visible(fn (Get $get) => $get('../original_type') === 'operating_expense' && $this->showsNativeTender()),
                 TextInput::make('reference')->label('Receipt reference')->maxLength(100)
                     ->visible(fn (Get $get) => $get('../original_type') === 'stock_receipt')->required(),
                 TextInput::make('supplier_reference')->maxLength(100)->visible(fn (Get $get) => $get('../original_type') === 'stock_receipt'),
@@ -75,7 +83,7 @@ class CorrectPosting extends Page
                         Select::make('product_id')->label('Product')->options(fn () => Product::query()->where('is_active',true)
                             ->get()->mapWithKeys(fn (Product $p) => [$p->id=>"$p->name ($p->sku)"])->all())->required()->searchable(),
                         TextInput::make('quantity')->integer()->minValue(1)->required(),
-                        TextInput::make('unit_price_minor')->label('Selling price (minor units)')->integer()->minValue(0)
+                        TextInput::make('unit_price_minor')->label(fn (): string => $this->showsNativeTender() ? 'Selling price (USD minor units)' : 'Selling price (minor units)')->integer()->minValue(0)
                             ->visible(fn (Get $get) => $get('../../../original_type') === 'sale')->required(),
                         TextInput::make('unit_cost_minor')->label('Actual unit cost (minor units)')->integer()->minValue(0)
                             ->visible(fn (Get $get) => $get('../../../original_type') === 'stock_receipt')->required(),
@@ -90,6 +98,11 @@ class CorrectPosting extends Page
                     ->visible(fn (Get $get) => $get('../original_type') === 'operating_expense')->required(),
             ])->statePath('replacement')->visible(fn (Get $get) => (bool) $get('replace')),
         ])->statePath('data');
+    }
+
+    private function showsNativeTender(): bool
+    {
+        return \App\Support\NativeTill::enabled(ShopSetting::find(ShopSetting::ID));
     }
 
     public function save(ReversePosting $action): void

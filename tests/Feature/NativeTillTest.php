@@ -47,10 +47,6 @@ class NativeTillTest extends TestCase
         $this->assertSame($rate->id, $posted->exchange_rate_snapshot['exchange_rate_id']);
         $this->assertSame($posted->id, $entry->handle($staff, $movementInput)->id);
         $this->invalid('kind', fn () => $entry->handle($staff, array_replace($movementInput, ['currency'=>'USD'])));
-        $this->invalid('original_movement_id', fn () => app(PostCashCorrection::class)->handle($owner, [
-            'original_movement_id'=>$posted->id, 'correct_amount_minor'=>100, 'submission_id'=>(string) Str::uuid(),
-            'local_time'=>'2026-12-09 09:30', 'reason'=>'Correct cash',
-        ]));
         $entry->handle($staff, $this->entry('addition', '09:40', 20));
         $this->assertSame(120, $till->expectedMinor());
         $this->assertSame(2050, $till->expectedFor(PostingCurrency::ZWG));

@@ -14,6 +14,6 @@ class OperatingExpense extends Model
 
     protected function casts(): array
     {
-        return ['amount_minor' => 'integer'];
+        return ['amount_minor' => 'integer', 'native_amount_minor' => 'integer', 'exchange_rate_snapshot' => 'array'];
     }
 }

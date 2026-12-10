@@ -2,11 +2,13 @@
 
 namespace App\Actions;
 
+use App\Enums\PostingCurrency;
 use App\Models\CashCorrection;
 use App\Models\CashMovement;
 use App\Models\ShopSetting;
 use App\Models\User;
-use App\Support\ClosedBusinessDay;
+use App\Support\{ClosedBusinessDay, ExchangeRateQuote, NativeTill};
+use Brick\Math\BigInteger;
 use App\Support\ShopPostingTime;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -56,25 +58,40 @@ final class PostCashCorrection
                 || CashCorrection::query()->where('original_movement_id', $original->id)->exists()) {
                 throw ValidationException::withMessages(['original_movement_id' => 'Choose an earlier, uncorrected manual cash movement.']);
             }
-            if ($original->currency !== \App\Enums\PostingCurrency::USD->value) {
-                throw ValidationException::withMessages(['original_movement_id' => 'Corrections to ZiG till movements are not enabled yet.']);
-            }
-            $correct = $original->amount_delta_minor < 0 ? -$amount : $amount;
-            $delta = $correct - $original->amount_delta_minor;
-            if ($delta === 0) {
+            $isZwg = $original->currency === PostingCurrency::ZWG->value;
+            $originalNative = $isZwg ? ($original->native_amount_delta_minor ?? throw new \LogicException('Missing native till amount.')) : $original->amount_delta_minor;
+            $correct = $originalNative < 0 ? -$amount : $amount;
+            $nativeDelta = $correct - $originalNative;
+            if ($nativeDelta === 0) {
                 throw ValidationException::withMessages(['correct_amount_minor' => 'Enter an amount that differs from the original.']);
             }
             $till = PostTillEntry::requireOpenTill($day, $utc);
+            $delta = $nativeDelta;
+            $native = [];
+            if ($isZwg) {
+                NativeTill::assertEnabled($settings, 'original_movement_id');
+                if ($till->opening_zwg_minor === null) {
+                    throw ValidationException::withMessages(['original_movement_id' => 'The correction day must have a ZiG opening count.']);
+                }
+                $snapshot = $original->exchange_rate_snapshot ?? throw new \LogicException('Missing original till exchange-rate snapshot.');
+                $quote = new ExchangeRateQuote(PostingCurrency::ZWG, $snapshot['quote_per_base'], $snapshot['exchange_rate_id'], $snapshot['effective_date'], $snapshot['version']);
+                try {
+                    $delta = NativeTill::checkAmount(BigInteger::of($quote->toBaseMinor($correct))->minus($original->amount_delta_minor), 'correct_amount_minor');
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages(['correct_amount_minor' => [$exception->getMessage()]]);
+                }
+                $native = ['currency' => PostingCurrency::ZWG->value, 'native_amount_delta_minor' => $nativeDelta, 'exchange_rate_snapshot' => $snapshot];
+            }
             $common = ['actor_id' => $actor->id, 'amount_delta_minor' => $delta,
                 'occurred_at' => $utc, 'recorded_at' => now('UTC')->format('Y-m-d H:i:s')];
             $correction = CashCorrection::query()->create($common + ['till_day_id' => $till->id, 'business_date' => $day,
                 'original_movement_id' => $original->id, 'submission_id' => $submission, 'request_hash' => $hash, 'reason' => $reason]);
             $till->movements()->create($common + ['kind' => 'cash_correction', 'source_type' => 'cash_correction', 'source_id' => $correction->id,
-                'description' => 'Correction to movement #'.$original->id]);
+                'description' => 'Correction to movement #'.$original->id] + $native);
 
             $this->audit->handle($actor, 'till.corrected', 'cash_correction', $correction->id, $time, $settings->timezone,
-                before: ['original_amount_delta_minor' => $original->amount_delta_minor], after: ['correct_amount_delta_minor' => $correct,
-                    'adjustment_delta_minor' => $delta, 'original_movement_id' => $original->id], reason: $reason);
+                before: ['original_amount_delta_minor' => $original->amount_delta_minor, 'original_native_delta_minor' => $originalNative],
+                after: ['correct_amount_delta_minor' => $correct, 'adjustment_delta_minor' => $delta, 'original_movement_id' => $original->id] + $native, reason: $reason);
 
             return $correction;
         }, 3);
