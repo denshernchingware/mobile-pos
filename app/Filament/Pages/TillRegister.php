@@ -8,6 +8,7 @@ use App\Enums\ShopRole;
 use App\Models\ShopSetting;
 use App\Models\TillDay;
 use App\Models\User;
+use Brick\Math\BigInteger;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -99,6 +100,42 @@ class TillRegister extends Page
         $date = $settings?->timezone ? now($settings->timezone)->toDateString() : null;
         $till = $date ? TillDay::query()->where('business_date', $date)->first() : null;
 
-        return ['till' => $till, 'currency' => $settings?->currency, 'today' => $date];
+        $nativeCash = NativeTill::enabled($settings);
+        $drawers = $nativeCash ? $this->drawerBalances($till) : [];
+
+        return ['till' => $till, 'currency' => $settings?->currency, 'today' => $date, 'nativeCash' => $nativeCash, 'drawers' => $drawers];
+    }
+
+    private function drawerBalances(?TillDay $till): array
+    {
+        $drawers = [
+            'USD' => ['label' => 'USD Cash', 'open' => $till?->opening_amount_minor],
+            'ZWG' => ['label' => 'ZiG Cash', 'open' => $till?->opening_zwg_minor],
+        ];
+        foreach ($drawers as &$drawer) {
+            $drawer['in'] = $drawer['out'] = BigInteger::zero();
+        }
+        unset($drawer);
+
+        if ($till) {
+            foreach ($till->movements()->select(['currency', 'amount_delta_minor', 'native_amount_delta_minor'])->toBase()->cursor() as $movement) {
+                $code = $movement->currency;
+                if (!isset($drawers[$code])) {
+                    continue;
+                }
+                $amount = BigInteger::of($code === 'ZWG' ? ($movement->native_amount_delta_minor ?? throw new \LogicException('Missing native cash amount.')) : $movement->amount_delta_minor);
+                $side = $amount->isNegative() ? 'out' : 'in';
+                $drawers[$code][$side] = $drawers[$code][$side]->plus($amount->abs());
+            }
+        }
+        foreach ($drawers as $code => &$drawer) {
+            $recorded = $drawer['open'] !== null || !$drawer['in']->isZero() || !$drawer['out']->isZero();
+            $drawer['expected'] = $recorded ? $till->expectedFor(PostingCurrency::from($code)) : null;
+            $drawer['in'] = $recorded ? $drawer['in'] : null;
+            $drawer['out'] = $recorded ? $drawer['out'] : null;
+        }
+        unset($drawer);
+
+        return $drawers;
     }
 }
