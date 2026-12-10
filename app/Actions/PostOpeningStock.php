@@ -2,11 +2,13 @@
 
 namespace App\Actions;
 
+use App\Enums\PostingCurrency;
 use App\Models\InventoryMovement;
 use App\Models\OpeningStockEntry;
 use App\Models\Product;
 use App\Models\ShopSetting;
 use App\Models\User;
+use App\Support\{ExchangeRates, NativeTill};
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +17,7 @@ use Illuminate\Validation\ValidationException;
 
 final class PostOpeningStock
 {
-    public function __construct(private RecordAuditEvent $audit) {}
+    public function __construct(private RecordAuditEvent $audit, private ExchangeRates $rates) {}
 
     public function handle(User $actor, array $input): OpeningStockEntry
     {
@@ -28,6 +30,7 @@ final class PostOpeningStock
             'submission_id' => ['required', 'uuid'],
             'quantity' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'unit_cost_minor' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+            'cost_currency' => ['nullable', 'in:USD,ZWG'],
             'local_time' => ['required', 'date_format:Y-m-d H:i'],
         ])->validate();
 
@@ -46,12 +49,17 @@ final class PostOpeningStock
 
             $quantity = (int) $data['quantity'];
             $cost = isset($data['unit_cost_minor']) ? (int) $data['unit_cost_minor'] : null;
+            $currency = isset($data['cost_currency']) ? PostingCurrency::from($data['cost_currency']) : null;
+            if ($currency && $cost === null) {
+                throw ValidationException::withMessages(['unit_cost_minor' => 'Enter the confirmed unit cost for the selected currency, or leave both blank.']);
+            }
             $utc = $occurred->utc()->format('Y-m-d H:i:s');
             $submission = strtolower($data['submission_id']);
 
             if ($existing = OpeningStockEntry::query()->where('submission_id', $submission)->first()) {
                 if ($existing->product_id === $product->id && $existing->actor_id === $actor->id
-                    && $existing->quantity === $quantity && $existing->unit_cost_minor === $cost
+                    && $existing->quantity === $quantity && $existing->cost_currency === $currency?->value
+                    && ($existing->native_unit_cost_minor ?? $existing->unit_cost_minor) === $cost
                     && $existing->occurred_at === $utc) {
                     return $existing;
                 }
@@ -67,15 +75,35 @@ final class PostOpeningStock
                 'product_id' => $product->id, 'actor_id' => $actor->id, 'occurred_at' => $utc,
                 'business_date' => $occurred->toDateString(), 'recorded_at' => now('UTC')->format('Y-m-d H:i:s'),
             ];
+            $original = [];
+            $baseUnit = $cost;
+            $baseTotal = $quantity === 0 ? 0 : ($cost === null ? null : $quantity * $cost);
+            if ($currency) {
+                NativeTill::assertEnabled($settings, 'cost_currency');
+                try {
+                    $quote = $this->rates->quote($currency, $shared['business_date']);
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages(['cost_currency' => $exception->errors()['currency'] ?? [$exception->getMessage()]]);
+                }
+                $extended = $quantity * $cost;
+                try {
+                    $baseUnit = $quote->toBaseMinor($cost);
+                    $baseTotal = $quote->toBaseMinor($extended);
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages(['unit_cost_minor' => $exception->errors()['amount_minor'] ?? [$exception->getMessage()]]);
+                }
+                $original = ['cost_currency' => $currency->value, 'native_unit_cost_minor' => $cost,
+                    'native_total_minor' => $extended, 'base_total_minor' => $baseTotal, 'exchange_rate_snapshot' => $quote->snapshot()];
+            }
             $entry = OpeningStockEntry::query()->create($shared + [
-                'submission_id' => $submission, 'quantity' => $quantity, 'unit_cost_minor' => $cost,
-            ]);
+                'submission_id' => $submission, 'quantity' => $quantity, 'unit_cost_minor' => $baseUnit,
+            ] + $original);
             $movement = InventoryMovement::query()->create($shared + [
                 'source_type' => 'opening_stock', 'source_id' => $entry->id,
-                'quantity_delta' => $quantity, 'value_delta_minor' => $quantity === 0 ? 0 : ($cost === null ? null : $quantity * $cost),
+                'quantity_delta' => $quantity, 'value_delta_minor' => $baseTotal,
             ]);
             $this->audit->handle($actor, 'inventory.opened', 'opening_stock', $entry->id, $occurred, $settings->timezone,
-                after: ['product_id' => $product->id, 'quantity' => $quantity, 'unit_cost_minor' => $cost, 'movement_id' => $movement->id]);
+                after: ['product_id' => $product->id, 'quantity' => $quantity, 'unit_cost_minor' => $baseUnit, 'movement_id' => $movement->id] + $original);
 
             return $entry;
         }, 3);

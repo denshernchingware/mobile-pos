@@ -11,7 +11,8 @@ class OpeningStockEntry extends Model
 
     protected function casts(): array
     {
-        return ['quantity' => 'integer', 'unit_cost_minor' => 'integer'];
+        return ['quantity' => 'integer', 'unit_cost_minor' => 'integer', 'native_unit_cost_minor' => 'integer',
+            'native_total_minor' => 'integer', 'base_total_minor' => 'integer', 'exchange_rate_snapshot' => 'array'];
     }
 
     protected static function booted(): void

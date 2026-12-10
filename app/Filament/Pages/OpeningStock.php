@@ -59,6 +59,9 @@ class OpeningStock extends Page
                 ->searchable()->required(),
             TextInput::make('quantity')->label('Counted opening quantity')->integer()->minValue(0)->maxValue(1000000000)->required(),
             TextInput::make('unit_cost_minor')->label('Unit cost in minor units (if known)')->integer()->minValue(0)->maxValue(1000000000),
+            Select::make('cost_currency')->label('Original cost currency (optional)')->options(['USD'=>'USD','ZWG'=>'ZiG (ZWG)'])
+                ->helperText('If cost is unknown, leave both the unit cost and its currency blank. A blank currency with a cost uses the shop currency.')
+                ->visible(fn (): bool => \App\Support\NativeTill::enabled(ShopSetting::find(ShopSetting::ID))),
             TextInput::make('local_time')->label('Date and time (YYYY-MM-DD HH:mm)')->required()
                 ->helperText(fn (): string => 'Shop timezone: '.(ShopSetting::find(ShopSetting::ID)?->timezone ?? 'not configured')),
         ])->statePath('data');
