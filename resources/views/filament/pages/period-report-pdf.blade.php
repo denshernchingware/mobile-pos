@@ -11,12 +11,16 @@ th { background:#edf1f6; } p { margin:4pt 0; }
 </style></head><body>
 <h1>Shop period report</h1>
 <p>{{ $settings->till_label }} | {{ $from }} through {{ $to }}</p>
-<p class="note">Shop timezone: {{ $settings->timezone }}. Money is shown in {{ $settings->currency }} minor units.</p>
+<p class="note">Shop timezone: {{ $settings->timezone }}. Financial totals use {{ $settings->currency }} minor units; original tender and cash counts are shown in their own currencies.</p>
 
 @if (in_array('sales', $sections, true))
 <h2>Sales and payment mix</h2>
 <p>Net sales: {{ $kpis['periodSales'] }}</p>
-<p class="note">Reversals affect the business date on which they were posted. Payment methods are declared.</p>
+<p class="note">Reversals affect the business date on which they were posted. Payment methods are declared. Frozen posting values are not recalculated.</p>
+@if ($tender)
+<h3>Native tender by currency and channel</h3>
+@include('filament.pages.native-tender-lines', ['currency'=>$settings->currency])
+@endif
 <table><thead><tr><th>Payment method</th><th>Net sales</th></tr></thead><tbody>
 @forelse ($kpis['method'] as $method => $amount)
 <tr><td>{{ \App\Enums\PaymentMethod::options()[$method] ?? $method }}</td><td>{{ $amount }}</td></tr>
@@ -43,11 +47,23 @@ th { background:#edf1f6; } p { margin:4pt 0; }
 
 @if (in_array('cash', $sections, true))
 <h2>Till reconciliation</h2>
-<p class="note">Closed days use their original close snapshot. For unclosed days expected cash is provisional.</p>
-<table><thead><tr><th>Business date</th><th>Expected cash</th><th>Counted cash</th><th>Variance</th></tr></thead><tbody>
-@forelse ($tills as $till)
-<tr><td>{{ $till['day'] }}</td><td>{{ $till['expected'] }}</td><td>{{ $till['counted'] ?? 'Not closed' }}</td><td>{{ $till['variance'] ?? 'Not closed' }}</td></tr>
-@empty <tr><td colspan="4">No tills opened in this period.</td></tr> @endforelse
+<p class="note">Closed days use the saved close snapshot and each day's original rate. A combined zero does not mean each currency balanced. Expected cash is provisional until the day is closed.</p>
+<p>{{ $cashAudit['closed'] }} closed; {{ $cashAudit['open'] }} not closed; {{ $cashAudit['incomplete'] }} incomplete; {{ $cashAudit['daysWithoutOpening'] }} date(s) without a till opening.</p>
+@foreach ($cashAudit['totals'] as $code=>$audit)
+<p>{{ $code }} shortages: {{ $audit['short'] }}; overages: {{ $audit['over'] }}; missing counts: {{ $audit['missing'] }}.</p>
+@endforeach
+@if ($cashAudit['combined'] !== null)
+<p>Combined {{ $settings->currency }} variance (complete closes only): {{ $cashAudit['combined'] }}. {{ $cashAudit['mismatches'] }} day(s) with native differences.</p>
+@endif
+<table><thead><tr><th>Date / state</th><th>Currency</th><th>Expected cash</th><th>Counted cash</th><th>Variance</th></tr></thead><tbody>
+@forelse ($cashAudit['days'] as $day)
+    @foreach ($day['currencies'] as $code=>$amounts)
+    <tr><td>{{ $day['day'] }} / {{ $day['status'] }}</td><td>{{ $code }}</td><td>{{ $amounts['expected'] }}</td><td>{{ $amounts['counted'] ?? 'Missing' }}</td><td>{{ $amounts['variance'] ?? 'Not available' }}</td></tr>
+    @endforeach
+    @if ($day['quote'] !== null)
+    <tr><td colspan="5">Saved close rate: 1 USD = {{ $day['quote'] }} ZWG. Combined {{ $settings->currency }} difference: {{ $day['combined'] ?? 'Not available' }}.</td></tr>
+    @endif
+@empty <tr><td colspan="5">No tills opened in this period.</td></tr> @endforelse
 </tbody></table>
 @endif
 

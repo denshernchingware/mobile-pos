@@ -5,7 +5,7 @@ namespace App\Filament\Pages;
 use App\Models\Sale;
 use App\Models\ShopSetting;
 use App\Models\TillDay;
-use App\Reports\PostedFinancials;
+use App\Reports\{CashAudit, CurrencyActivity, PostedFinancials};
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -58,7 +58,7 @@ class DailySummary extends Page
             return $data+['summary'=>null,'invalidDate'=>true];
         }
 
-        return $data + DB::transaction(function () use ($date,$detail): array {
+        return $data + DB::transaction(function () use ($date,$detail,$settings): array {
             $till=TillDay::query()->where('business_date',$date)->with('close')->first();
             $summary=[
                 'sales'=>(string)PostedFinancials::netSales($date,$date),
@@ -68,7 +68,9 @@ class DailySummary extends Page
                 'counted'=>$till?->close?->counted_amount_minor,
                 'variance'=>$till?->close?->variance_minor,
             ];
-            $result=['summary'=>$summary,'invalidDate'=>false,'records'=>null,'reversals'=>null,'till'=>$till];
+            $result=['summary'=>$summary,'invalidDate'=>false,'records'=>null,'reversals'=>null,'till'=>$till,
+                'cashAudit'=>$till ? CashAudit::day($till,$settings->currency) : null,
+                'tender'=>CurrencyActivity::salesTender($date,$date)];
             if ($detail === 'sales') {
                 $result['records']=PostedFinancials::sales($date,$date)->latest('id')->paginate(20,['*'],'recordsPage')->withQueryString();
                 $result['reversals']=PostedFinancials::reversals('sale',$date,$date)->latest('id')->paginate(20,['*'],'reversalsPage')->withQueryString();

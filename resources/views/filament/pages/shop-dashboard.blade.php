@@ -36,7 +36,7 @@
         @if ($invalidRange)
             <x-filament::section heading="Invalid date range">Choose a valid range ending no later than today.</x-filament::section>
         @else
-            <p class="fi-section-description">{{ $owner ? 'All shop activity' : 'Your activity only; figures reflect the original records you entered, before owner corrections.' }} · {{ $currency }} minor units.</p>
+            <p class="fi-section-description">{{ $owner ? 'All shop activity' : 'Your activity only; figures reflect the original records you entered, before owner corrections.' }} · {{ $currency }} minor units for financial totals; actual tender is shown separately.</p>
             <div class="pos-sales-cards">
                 @foreach ($kpis['cards'] as $label => $value)
                     <x-filament::section :heading="$label . ' sales'"><p class="pos-kpi-value">{{ $value }}</p></x-filament::section>
@@ -57,12 +57,28 @@
                         <x-filament::link :href="\App\Filament\Pages\DailySummary::getUrl(['date'=>$to])">Daily reconciliation</x-filament::link>
                     @else
                         <p>Sales I recorded: {{ $kpis['salesCount'] }}</p>
-                        <p>Net cash movements I recorded: {{ $kpis['operatorCash'] }} (not the shop till balance)</p>
+                        @forelse ($staffCash as $cashCurrency => $value)
+                            <p>Net {{ $cashCurrency }} cash movements I recorded: {{ $value }} (not the shop till balance)</p>
+                        @empty
+                            <p>No cash movements recorded by you in this period.</p>
+                        @endforelse
                     @endif
                 </x-filament::section>
                 @if ($owner)
-                    <x-filament::section heading="Till and supplier balances">
-                        <p>Expected till cash today: {{ $kpis['currentTill'] ?? 'Not opened' }}</p>
+                    <x-filament::section heading="Cash Audit and supplier balances">
+                        <p>Expected {{ $currency }} till cash today: {{ $kpis['currentTill'] ?? 'Not opened' }}</p>
+                        <p>Selected range: {{ $cashAudit['closed'] }} closed, {{ $cashAudit['open'] }} not closed, {{ $cashAudit['incomplete'] }} incomplete, {{ $cashAudit['daysWithoutOpening'] }} date(s) with no till opening.</p>
+                        @foreach ($cashAudit['totals'] as $code => $audit)
+                            <p>{{ $code }} shortages: {{ $audit['short'] }}; overages: {{ $audit['over'] }}.
+                            @if ($audit['missing']) {{ $audit['missing'] }} missing count(s). @endif</p>
+                        @endforeach
+                        @if ($cashAudit['combined'] !== null)
+                            <p>Combined {{ $currency }} variance (complete closes only): {{ $cashAudit['combined'] }}. {{ $cashAudit['mismatches'] }} day(s) had differences in at least one currency.</p>
+                        @endif
+                        @foreach ($cashAudit['days']->reverse()->filter(fn ($row) => $row['status'] !== 'Closed' || collect($row['currencies'])->contains(fn ($amount) => $amount['variance'] !== 0))->take(3) as $day)
+                            <p><x-filament::link :href="\App\Filament\Pages\DailySummary::getUrl(['date'=>$day['day'], 'detail'=>'till'])">{{ $day['day'] }}: {{ $day['status'] === 'Closed' ? 'Cash difference' : $day['status'] }}</x-filament::link></p>
+                        @endforeach
+                        <x-filament::link :href="\App\Filament\Pages\DailySummary::getUrl(['date'=>$to, 'detail'=>'till'])">Open daily Cash Audit for {{ $to }}</x-filament::link>
                         @php
                             $suppliers = \App\Filament\Pages\SupplierBalances::totalsBySupplier();
                         @endphp
@@ -138,6 +154,10 @@
                     @endif
                     @if (array_filter($kpis['method'],fn ($value)=>$value->isNegative()))
                         <p>The chart only shows positive totals. Net reversals are listed below, not drawn as slices.</p>
+                    @endif
+                    @if ($tender)
+                        <p>Chart uses {{ $currency }} values. Actual tender by recorded currency and channel:</p>
+                        @include('filament.pages.native-tender-lines')
                     @endif
                     @foreach ($kpis['method'] as $method => $value)
                         <p><span aria-hidden="true" style="color:{{ $paletteByTender[$method] ?? '#64748b' }}">●</span> {{ \App\Enums\PaymentMethod::options()[$method] ?? $method }}: {{ $value }}</p>

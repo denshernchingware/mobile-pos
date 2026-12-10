@@ -11,6 +11,14 @@ This work starts from the pre-currency snapshot on main. Build one stage at a ti
 - Store exact integer minor units and use explicit rounding for conversion. Do not guess absent rates or historical currencies. Corrections reverse the original posting and rate, preserve the audit trail and do not recalculate prior balances using a new rate.
 - Backdated postings use the shop-local original business date, not data-entry day. Keep the original occurrence and the entry timestamp. Preserve role restrictions.
 
+## Disposable Windows preview
+
+From PowerShell in the **point-of-sale-multicurrency** worktree, run `& .\docs\Start-MulticurrencyPreview.ps1`. Keep that window open and open `http://127.0.0.1:8790/admin` on the same laptop. The launcher prints distinct, generated owner and shopkeeper logins. It refuses a worktree `.env`, creates a new private SQLite file on each run, and enables multicurrency for that preview process only. It never points at the existing app database or exposes the server to other devices. Change the port with `-Port 8791` if necessary; stop with Ctrl+C. Only the disposable SQLite file printed by the launcher can then be removed. Do not reuse these passwords, publish them, or delete the regular shop DB.
+
+Start on the owner dashboard. The first business day in the fixture has opposite USD/ZiG cash discrepancies and a zero combined variance; the next day is open without closing counts. Use the affected-day links and export Sales + Till reconciliation from PDF Reports. Compare the shopkeeper dashboard, which lists only that operator's tender and cash movements. No payment or wallet transfer is sent. The [offline Cash Audit worksheet](MULTI-CURRENCY-CASH-SHEET.md) is the paper fallback.
+
+Existing rows with no explicit tender currency keep their recorded shop-currency values and are not retroactively recast as native USD or ZiG. A legacy invoice with no verified denomination cannot accept a ZiG cross-currency allocation; use the existing legacy payment workflow until the invoice currency is verified in a separately approved audited migration. New dated rates apply to new postings, never the saved receipt or close history. The SQLite rehearsal uses generated legacy rows only; it is not production database approval. Never roll back feature migrations after real ZiG records have been posted without a reviewed export/restore plan.
+
 ## Stage gates
 
 1. **Currency and rates.** Add USD/ZWG exact conversion and authorized dated rate settings. Test date boundaries, revisions, missing rates, negative variance, invalid amounts and rounding; keep current USD workflow and historical records unchanged.

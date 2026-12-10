@@ -2,7 +2,7 @@
 namespace App\Filament\Pages;
 
 use App\Models\{ShopSetting, User};
-use App\Reports\{OwnerKpis, ReportPeriod, SalesTrend, ShopkeeperKpis};
+use App\Reports\{CashAudit, CurrencyActivity, OwnerKpis, ReportPeriod, SalesTrend, ShopkeeperKpis};
 use Carbon\CarbonImmutable;
 use Filament\Pages\Dashboard as FilamentDashboard;
 use Illuminate\Support\Facades\{DB, Validator};
@@ -52,11 +52,14 @@ class Dashboard extends FilamentDashboard
         $to=$this->to;
         $invalidRange=Validator::make(['from'=>$from,'to'=>$to],ReportPeriod::rules($today))->fails();
         $trendGroup=isset(SalesTrend::GROUPS[$this->trendGroup]) ? $this->trendGroup : 'daily';
-        [$kpis,$trend]=$invalidRange ? [null,null] : DB::transaction(fn ()=>[
+        [$kpis,$trend,$tender,$cashAudit,$staffCash]=$invalidRange ? [null,null,[],null,[]] : DB::transaction(fn ()=>[
             $owner ? OwnerKpis::build($from,$to,$today) : ShopkeeperKpis::build($actor,$from,$to,$today),
             SalesTrend::build($actor,$from,$to,$today,$trendGroup),
+            CurrencyActivity::salesTender($from,$to,$owner ? null : $actor->id),
+            $owner ? CashAudit::period($from,$to,$settings->currency) : null,
+            $owner ? [] : CurrencyActivity::operatorCash($from,$to,$actor->id,$settings->currency),
         ],3);
 
-        return compact('owner','configured','invalidRange','kpis','trend','trendGroup','from','to')+['currency'=>$settings->currency,'today'=>$today->toDateString()];
+        return compact('owner','configured','invalidRange','kpis','trend','trendGroup','from','to','tender','cashAudit','staffCash')+['currency'=>$settings->currency,'today'=>$today->toDateString()];
     }
 }

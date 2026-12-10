@@ -1,8 +1,8 @@
 <?php
 namespace App\Http\Controllers;
 
-use App\Models\{ShopSetting, TillDay, User};
-use App\Reports\{OwnerKpis, ReportPeriod};
+use App\Models\{ShopSetting, User};
+use App\Reports\{CashAudit, CurrencyActivity, OwnerKpis, ReportPeriod};
 use App\Support\LocalPdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\{Request, Response};
@@ -37,17 +37,14 @@ final class PeriodReportController
         abort_if(CarbonImmutable::parse($from, $settings->timezone)->diffInDays(CarbonImmutable::parse($to, $settings->timezone)) > 365,
             422, 'Choose no more than 366 calendar days per PDF.');
         $sections = array_values(array_intersect(array_keys(self::SECTIONS), $data['sections']));
-        [$kpis, $tills] = DB::transaction(function () use ($from, $to, $today, $sections) {
+        [$kpis, $cashAudit, $tender] = DB::transaction(function () use ($from, $to, $today, $sections, $settings) {
             $kpis = OwnerKpis::build($from, $to, $today);
-            $tills = in_array('cash', $sections, true) ? TillDay::query()->with('close')
-                ->whereBetween('business_date', [$from, $to])->orderBy('business_date')->get()->map(fn ($till) => [
-                    'day'=>$till->business_date, 'expected'=>$till->close?->expected_amount_minor ?? $till->expectedMinor(),
-                    'counted'=>$till->close?->counted_amount_minor, 'variance'=>$till->close?->variance_minor,
-                ]) : collect();
-            return [$kpis, $tills];
+            $cashAudit = in_array('cash', $sections, true) ? CashAudit::period($from, $to, $settings->currency) : null;
+            $tender = in_array('sales', $sections, true) ? CurrencyActivity::salesTender($from, $to) : [];
+            return [$kpis, $cashAudit, $tender];
         }, 3);
 
-        return $pdf->download('filament.pages.period-report-pdf', compact('from', 'to', 'sections', 'kpis', 'tills', 'settings'),
+        return $pdf->download('filament.pages.period-report-pdf', compact('from', 'to', 'sections', 'kpis', 'cashAudit', 'tender', 'settings'),
             "shop-report-{$from}-to-{$to}.pdf");
     }
 }
