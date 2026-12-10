@@ -21,7 +21,7 @@ class SidebarNavigationTest extends TestCase
             'Products & Stock'=>['Products','Opening Stock','Receive Stock','Physical Stock Count'],
             'Suppliers & Purchases'=>['Supplier Purchases','Supplier Payments & Balances'],
             'Reports & Review'=>['Daily Summary','PDF Reports','Correct Posting','Record Adjustment','Activity History'],
-            'Settings'=>['Shop Settings','Staff Accounts'],
+            'Settings'=>['Shop Settings','Staff Accounts','Exchange Rates'],
         ]);
     }
 
@@ -36,6 +36,7 @@ class SidebarNavigationTest extends TestCase
         ]);
         $this->get('/admin/supplier-balances')->assertForbidden();
         $this->get('/admin/period-reports')->assertForbidden();
+        $this->get('/admin/exchange-rates')->assertForbidden();
     }
 
     private function assertSidebar(string $html,array $expected): void

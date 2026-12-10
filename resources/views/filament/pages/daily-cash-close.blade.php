@@ -7,7 +7,13 @@
     <x-filament::section>
         <x-slot name="heading">Recent closes (minor units)</x-slot>
         @forelse ($recent as $till)
-            <p>{{ $till->business_date }}: expected {{ $till->close->expected_amount_minor }}, counted {{ $till->close->counted_amount_minor }}, difference {{ $till->close->variance_minor }}.</p>
+            <div>
+                <p>{{ $till->business_date }}: expected {{ $till->close->expected_amount_minor }}, counted {{ $till->close->counted_amount_minor }}, difference {{ $till->close->variance_minor }}{{ $till->close->counted_zwg_minor !== null ? ' USD' : '' }}.</p>
+                @if ($till->close->counted_zwg_minor !== null)
+                    <p>ZiG: expected {{ $till->close->expected_zwg_minor }}, counted {{ $till->close->counted_zwg_minor }}, difference {{ $till->close->variance_zwg_minor }} ZWG.</p>
+                    <p>Combined difference: {{ $till->close->combined_base_variance_minor }} USD minor units at the saved rate (1 USD = {{ $till->close->exchange_rate_snapshot['quote_per_base'] }} ZWG).</p>
+                @endif
+            </div>
         @empty
             <p>No closes posted.</p>
         @endforelse

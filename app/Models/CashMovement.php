@@ -13,6 +13,6 @@ class CashMovement extends Model
 
     protected function casts(): array
     {
-        return ['amount_delta_minor' => 'integer'];
+        return ['amount_delta_minor' => 'integer', 'native_amount_delta_minor' => 'integer', 'exchange_rate_snapshot' => 'array'];
     }
 }

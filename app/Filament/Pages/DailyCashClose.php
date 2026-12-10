@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Actions\PostTillClose;
 use App\Models\ShopSetting;
 use App\Models\TillDay;
+use App\Support\NativeTill;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -52,6 +53,10 @@ class DailyCashClose extends Page
         return $schema->components([
             TextInput::make('counted_amount_minor')->label('Physically counted cash (minor units)')
                 ->integer()->minValue(0)->maxValue(999999999999999)->required(),
+            TextInput::make('counted_zwg_minor')->label('Physically counted ZiG (minor units)')
+                ->integer()->minValue(0)->maxValue(999999999999999)
+                ->helperText('Required if the till day tracks ZiG. Enter zero if none was counted.')
+                ->visible(fn (): bool => NativeTill::enabled(ShopSetting::query()->find(ShopSetting::ID))),
             TextInput::make('local_time')->label('Count date and time (YYYY-MM-DD HH:mm)')->required()
                 ->helperText(fn () => 'Shop timezone: '.(ShopSetting::find(ShopSetting::ID)?->timezone ?? 'not configured')),
         ])->statePath('data');

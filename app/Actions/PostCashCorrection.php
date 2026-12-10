@@ -56,6 +56,9 @@ final class PostCashCorrection
                 || CashCorrection::query()->where('original_movement_id', $original->id)->exists()) {
                 throw ValidationException::withMessages(['original_movement_id' => 'Choose an earlier, uncorrected manual cash movement.']);
             }
+            if ($original->currency !== \App\Enums\PostingCurrency::USD->value) {
+                throw ValidationException::withMessages(['original_movement_id' => 'Corrections to ZiG till movements are not enabled yet.']);
+            }
             $correct = $original->amount_delta_minor < 0 ? -$amount : $amount;
             $delta = $correct - $original->amount_delta_minor;
             if ($delta === 0) {

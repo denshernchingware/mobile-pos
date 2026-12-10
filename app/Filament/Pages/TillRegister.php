@@ -2,6 +2,8 @@
 namespace App\Filament\Pages;
 
 use App\Actions\PostTillEntry;
+use App\Enums\PostingCurrency;
+use App\Support\NativeTill;
 use App\Enums\ShopRole;
 use App\Models\ShopSetting;
 use App\Models\TillDay;
@@ -55,8 +57,15 @@ class TillRegister extends Page
     public function form(Schema $schema): Schema
     {
         return $schema->components([
-            Select::make('kind')->label('Entry type')->options(['opening' => 'Opening cash'] + PostTillEntry::KINDS)->required(),
+            Select::make('kind')->label('Entry type')->options(['opening' => 'Opening cash'] + PostTillEntry::KINDS)->required()->live(),
             TextInput::make('amount_minor')->label('Amount (minor units)')->integer()->minValue(0)->maxValue(999999999999999)->required(),
+            TextInput::make('opening_zwg_minor')->label('Opening ZiG count (minor units; leave blank if not tracked)')
+                ->integer()->minValue(0)->maxValue(999999999999999)
+                ->visible(fn ($get): bool => $this->showsNativeCash() && $get('kind') === 'opening'),
+            Select::make('currency')->label('Movement currency')->options([
+                PostingCurrency::USD->value => PostingCurrency::USD->label(), PostingCurrency::ZWG->value => PostingCurrency::ZWG->label(),
+            ])->default(PostingCurrency::USD->value)->required()
+                ->visible(fn ($get): bool => $this->showsNativeCash() && in_array($get('kind'), array_keys(PostTillEntry::KINDS), true)),
             TextInput::make('local_time')->label('Date and time (YYYY-MM-DD HH:mm)')->required()
                 ->helperText(fn () => 'Shop timezone: '.(ShopSetting::find(ShopSetting::ID)?->timezone ?? 'not configured')),
             TextInput::make('description')->maxLength(250)->helperText('Required for additions, withdrawals and bank deposits.'),
@@ -76,6 +85,11 @@ class TillRegister extends Page
 
         $this->resetEntry();
         Notification::make()->title('Till entry recorded')->success()->send();
+    }
+
+    private function showsNativeCash(): bool
+    {
+        return NativeTill::enabled(ShopSetting::query()->find(ShopSetting::ID));
     }
 
     protected function getViewData(): array
