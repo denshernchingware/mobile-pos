@@ -49,6 +49,8 @@ class SupplierPurchases extends Page
                     ->mapWithKeys(fn (Purchase $purchase) => [$purchase->id => '#'.$purchase->id.' / '.$purchase->reference])),
             TextInput::make('reference')->label('Purchase reference')->disabled()->dehydrated(false)
                 ->extraInputAttributes(fn (): array => ['value' => RecordPurchase::referenceForSubmission($this->submissionId)]),
+            Select::make('invoice_currency')->label('Invoice currency')->options(['USD'=>'USD','ZWG'=>'ZiG (ZWG)'])
+                ->required()->visible(fn (): bool => \App\Support\NativeTill::enabled(\App\Models\ShopSetting::find(\App\Models\ShopSetting::ID))),
             TextInput::make('local_time')->label('Shop date and time (YYYY-MM-DD HH:mm)')->required(),
             Repeater::make('lines')->minItems(1)->maxItems(50)->defaultItems(1)->schema([
                 Select::make('product_id')->label('Product')->options(fn () => Product::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id'))->searchable()->required(),
@@ -96,7 +98,7 @@ class SupplierPurchases extends Page
     private function resetPurchase(): void
     {
         $this->submissionId = (string) Str::uuid();
-        $this->form->fill();
+        $this->form->fill(['invoice_currency' => 'USD']);
         $this->data['reference'] = RecordPurchase::referenceForSubmission($this->submissionId);
     }
 }

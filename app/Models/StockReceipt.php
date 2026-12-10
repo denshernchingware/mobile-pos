@@ -13,6 +13,8 @@ class StockReceipt extends Model
     public $timestamps = false;
     protected $guarded = ['id'];
 
+    protected $casts = ['exchange_rate_snapshot' => 'array'];
+
     public function lines(): HasMany
     {
         return $this->hasMany(StockReceiptLine::class);

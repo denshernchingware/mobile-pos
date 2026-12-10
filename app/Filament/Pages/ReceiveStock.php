@@ -65,6 +65,9 @@ class ReceiveStock extends Page
             TextInput::make('supplier_reference')->label('Supplier or delivery reference')->maxLength(100)
                 ->default(fn (): string => 'DLV-'.strtoupper($this->submissionId))
                 ->helperText('Use the suggested delivery reference, or replace it with the number on the supplier paperwork.'),
+            Select::make('cost_currency')->label('Cost currency (standalone receipt)')->options(['USD'=>'USD','ZWG'=>'ZiG (ZWG)'])
+                ->helperText('Leave blank for linked purchases: use the invoice unit cost and currency.')
+                ->visible(fn (): bool => \App\Support\NativeTill::enabled(ShopSetting::find(ShopSetting::ID))),
             TextInput::make('local_time')->label('Date and time (YYYY-MM-DD HH:mm)')->required()
                 ->helperText(fn () => 'Shop timezone: '.(ShopSetting::find(ShopSetting::ID)?->timezone ?? 'not configured')),
             Repeater::make('lines')->label('Items received')->minItems(1)->maxItems(100)->defaultItems(1)->schema([

@@ -1,8 +1,8 @@
 <x-filament-panels::page>
-    <p>Amounts are in shop currency minor units. This ledger records payments; it does not send money.</p>
+    <p>Amounts are in the indicated currency's minor units. This ledger records payments; it does not send money.</p>
     <x-filament::section heading="Balances by supplier">
         @forelse (\App\Filament\Pages\SupplierBalances::totalsBySupplier() as $group)
-            <p><a class="underline" href="{{ \App\Filament\Pages\SupplierBalances::getUrl(['supplier'=>$group['supplier']->id]) }}">{{ $group['supplier']->name }}</a>: {{ $group['outstanding'] }} outstanding</p>
+            <p><a class="underline" href="{{ \App\Filament\Pages\SupplierBalances::getUrl(['supplier'=>$group['supplier']->id]) }}">{{ $group['supplier']->name }}</a>: @foreach ($group['totals'] as $currency => $total) <span>{{ $total }} outstanding ({{ $currency }})</span>@if (!$loop->last), @endif @endforeach</p>
         @empty
             <p>No active purchases.</p>
         @endforelse
@@ -18,11 +18,18 @@
                 @if ($purchase->voidRecord)
                     <p>Voided: {{ $purchase->voidRecord->reason }}</p>
                 @else
-                    <p>Total {{ $purchase->total_minor }} · Paid {{ (int) $purchase->payments_sum_amount_delta_minor }} · Outstanding: {{ $purchase->total_minor - (int) $purchase->payments_sum_amount_delta_minor }}</p>
+                    <p>Total {{ $purchase->invoiceTotalMinor() }} · Paid {{ (int) $purchase->payments_sum_amount_delta_minor }} · Outstanding: {{ $purchase->invoiceTotalMinor() - (int) $purchase->payments_sum_amount_delta_minor }} ({{ $purchase->invoice_currency ?? 'legacy shop currency' }})</p>
                 @endif
                 @if ($this->invoice)
                     @forelse ($purchase->payments()->orderBy('occurred_at')->orderBy('id')->get() as $payment)
-                        <p>{{ $payment->business_date }} · {{ $payment->payment_source }} · {{ $payment->amount_delta_minor }} · {{ $payment->description }} @if ($payment->reverses_id) (reverses #{{ $payment->reverses_id }}) @endif</p>
+                        <p>{{ $payment->business_date }} · {{ $payment->payment_source }} · {{ $payment->amount_delta_minor }} · {{ $payment->description }} @if ($payment->reverses_id) (reverses #{{ $payment->reverses_id }}) @endif
+                            @if ($payment->payment_currency)
+                                <br>Actual: {{ $payment->native_amount_delta_minor }} {{ $payment->payment_currency }} via {{ \App\Actions\ManageSupplierBalance::CHANNELS[$payment->payment_channel] }};
+                                invoice credit: {{ $payment->amount_delta_minor }} {{ $purchase->invoice_currency ?? 'legacy shop currency' }};
+                                frozen USD value: {{ $payment->base_amount_delta_minor }}.
+                                @if ($payment->credit_reason) Suggested credit: {{ $payment->suggested_invoice_credit_minor }}. Confirmed difference: {{ $payment->credit_reason }}. @endif
+                            @endif
+                        </p>
                     @empty
                         <p>No payments recorded.</p>
                     @endforelse

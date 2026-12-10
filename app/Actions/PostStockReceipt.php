@@ -2,7 +2,7 @@
 
 namespace App\Actions;
 
-use App\Enums\ShopRole;
+use App\Enums\{PostingCurrency, ShopRole};
 use App\Models\InventoryMovement;
 use App\Models\OpeningStockEntry;
 use App\Models\Product;
@@ -10,6 +10,8 @@ use App\Models\Purchase;
 use App\Models\ShopSetting;
 use App\Models\StockReceipt;
 use App\Models\User;
+use App\Support\{ExchangeRates, NativeTill};
+use Brick\Math\{BigInteger, RoundingMode};
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 
 final class PostStockReceipt
 {
-    public function __construct(private RecordAuditEvent $audit) {}
+    public function __construct(private RecordAuditEvent $audit, private ExchangeRates $rates) {}
 
     public function handle(User $actor, array $input): StockReceipt
     {
@@ -31,6 +33,7 @@ final class PostStockReceipt
             'reference' => ['required', 'string', 'max:100'],
             'purchase_id' => ['nullable', 'integer', 'exists:purchases,id'],
             'supplier_reference' => ['nullable', 'string', 'max:100'],
+            'cost_currency' => ['nullable', 'in:USD,ZWG'],
             'local_time' => ['required', 'date_format:Y-m-d H:i'],
             'lines' => ['required', 'array', 'list', 'min:1', 'max:100'],
             'lines.*' => ['required', 'array:product_id,quantity,unit_cost_minor'],
@@ -61,7 +64,8 @@ final class PostStockReceipt
             if (!empty($data['purchase_id'])) {
                 $payload['purchase_id'] = (int) $data['purchase_id'];
             }
-            $hash = hash('sha256', json_encode([$actor->id, $occurredAt, $payload, $lines], JSON_THROW_ON_ERROR));
+            $explicitCurrency = isset($data['cost_currency']) ? PostingCurrency::from($data['cost_currency']) : null;
+            $hash = hash('sha256', json_encode([$actor->id, $occurredAt, $payload, $lines, ...($explicitCurrency ? [$explicitCurrency->value] : [])], JSON_THROW_ON_ERROR));
             $submission = strtolower($data['submission_id']);
             if ($existing = StockReceipt::query()->where('submission_id', $submission)->first()) {
                 if (hash_equals($existing->request_hash, $hash)) {
@@ -71,6 +75,8 @@ final class PostStockReceipt
             }
 
             \App\Support\ClosedBusinessDay::ensureOpen($common['business_date']);
+            $purchase = null;
+            $ordered = collect();
             if (isset($payload['purchase_id'])) {
                 $purchase = Purchase::query()->lockForUpdate()->findOrFail($payload['purchase_id']);
                 if ($purchase->voidRecord()->exists()) {
@@ -99,16 +105,45 @@ final class PostStockReceipt
                 }
             }
 
-            $receipt = StockReceipt::query()->create($common + $payload + ['submission_id' => $submission, 'request_hash' => $hash]);
+            $snapshot = [];
+            $invoiceCurrency = $purchase?->invoice_currency ? PostingCurrency::from($purchase->invoice_currency) : null;
+            if ($explicitCurrency && $purchase && $explicitCurrency !== ($invoiceCurrency ?? PostingCurrency::USD)) {
+                throw ValidationException::withMessages(['cost_currency' => 'Use the linked invoice currency, or leave this field blank.']);
+            }
+            if ($explicitCurrency || $invoiceCurrency) {
+                NativeTill::assertEnabled($settings, 'cost_currency');
+                $currency = $invoiceCurrency ?? $explicitCurrency;
+                $quote = $invoiceCurrency ? null : $this->rates->quote($currency, $common['business_date']);
+                $snapshot = ['cost_currency' => $currency->value, 'exchange_rate_snapshot' => $invoiceCurrency ? $purchase->exchange_rate_snapshot : $quote->snapshot()];
+                foreach ($lines as &$line) {
+                    $quantity = $line['quantity'];
+                    $cost = $line['unit_cost_minor'];
+                    if ($invoiceCurrency) {
+                        $item = $ordered->get($line['product_id']);
+                        if ($cost !== (int) $item->native_unit_cost_minor) {
+                            throw ValidationException::withMessages(['lines' => 'Linked receipt cost must match the frozen invoice unit cost.']);
+                        }
+                        $baseLeft = BigInteger::of($item->base_total_minor)->minus($purchase->receivedBaseMinor($line['product_id']));
+                        $quantityLeft = $item->quantity - $purchase->receivedQuantity($line['product_id']);
+                        $base = NativeTill::checkAmount($baseLeft->multipliedBy($quantity)->dividedBy($quantityLeft, RoundingMode::HalfUp), 'lines');
+                    } else {
+                        $base = $quote->toBaseMinor($quantity * $cost);
+                    }
+                    $line += ['native_unit_cost_minor' => $cost, 'native_total_minor' => $quantity * $cost, 'base_total_minor' => $base];
+                    $line['unit_cost_minor'] = BigInteger::of($base)->dividedBy($quantity, RoundingMode::HalfUp)->toInt();
+                }
+                unset($line);
+            }
+            $receipt = StockReceipt::query()->create($common + $payload + ['submission_id' => $submission, 'request_hash' => $hash] + $snapshot);
             foreach ($lines as $line) {
                 $receipt->lines()->create($line);
                 InventoryMovement::query()->create($common + [
                     'product_id' => $line['product_id'], 'source_type' => 'stock_receipt', 'source_id' => $receipt->id,
-                    'quantity_delta' => $line['quantity'], 'value_delta_minor' => $line['quantity'] * $line['unit_cost_minor'],
+                    'quantity_delta' => $line['quantity'], 'value_delta_minor' => $line['base_total_minor'] ?? $line['quantity'] * $line['unit_cost_minor'],
                 ]);
             }
             $this->audit->handle($actor, 'inventory.received', 'stock_receipt', $receipt->id, $occurred, $settings->timezone,
-                after: $payload + ['lines' => $lines]);
+                after: $payload + ['lines' => $lines] + $snapshot);
 
             return $receipt;
         }, 3);

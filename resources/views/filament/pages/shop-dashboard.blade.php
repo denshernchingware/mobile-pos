@@ -66,7 +66,18 @@
                         @php
                             $suppliers = \App\Filament\Pages\SupplierBalances::totalsBySupplier();
                         @endphp
-                        <p>Unpaid supplier balances: {{ $suppliers->sum('outstanding') }} (current)</p>
+                        @php
+                            $supplierTotals = [];
+                            foreach ($suppliers as $supplierRow) {
+                                foreach ($supplierRow['totals'] as $currency => $amount) {
+                                    $supplierTotals[$currency] = ($supplierTotals[$currency] ?? \Brick\Math\BigInteger::zero())->plus($amount);
+                                }
+                            }
+                        @endphp
+                        @foreach ($supplierTotals as $currency => $total)
+                            <p>Unpaid supplier balances: {{ $total }} ({{ $currency === 'legacy shop currency' && count($supplierTotals) === 1 ? 'current' : $currency }})</p>
+                        @endforeach
+                        @if (!$supplierTotals)<p>Unpaid supplier balances: 0 (current)</p>@endif
                         <x-filament::link :href="\App\Filament\Pages\SupplierBalances::getUrl()">View supplier balances</x-filament::link>
                     </x-filament::section>
                     <x-filament::section heading="Current stock">

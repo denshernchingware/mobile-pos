@@ -123,8 +123,13 @@ final class ReversePosting
 
             if ($replacementData !== null) {
                 $replacementInput = ['submission_id'=>$submission,'local_time'=>$data['local_time']] + $replacementData;
-                if ($kind === 'stock_receipt' && $original->purchase_id) {
-                    $replacementInput['purchase_id'] = $original->purchase_id;
+                if ($kind === 'stock_receipt') {
+                    if ($original->purchase_id) {
+                        $replacementInput['purchase_id'] = $original->purchase_id;
+                    }
+                    if ($original->cost_currency !== null) {
+                        $replacementInput['cost_currency'] = $original->cost_currency;
+                    }
                 }
                 try {
                     $replacement = match ($kind) {

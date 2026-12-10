@@ -2,7 +2,8 @@
 namespace App\Filament\Pages;
 
 use App\Actions\ManageSupplierBalance;
-use App\Models\{Purchase, User};
+use App\Models\{Purchase, ShopSetting, User};
+use App\Support\NativeTill;
 use Filament\Forms\Components\{Select, TextInput, Toggle};
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -46,7 +47,7 @@ class SupplierBalances extends Page
     private function resetEntry(): void
     {
         $this->submissionId = (string) Str::uuid();
-        $this->form->fill(['operation'=>'pay','purchase_id'=>$this->invoice]);
+        $this->form->fill(['operation'=>'pay','purchase_id'=>$this->invoice,'payment_currency'=>'USD']);
     }
 
     public function form(Schema $schema): Schema
@@ -60,6 +61,14 @@ class SupplierBalances extends Page
             TextInput::make('description')->label('Payment reference or correction reason')->required()->maxLength(250),
             TextInput::make('amount_minor')->label('Amount (minor units)')->integer()->minValue(1)->required()
                 ->visible(fn (Get $get) => $get('operation') === 'pay'),
+            Select::make('payment_currency')->label('Currency actually paid')->options(['USD'=>'USD','ZWG'=>'ZiG (ZWG)'])->required()
+                ->visible(fn (Get $get) => $get('operation') === 'pay' && $this->showsNativePayments()),
+            Select::make('payment_channel')->label('Payment channel')->options(ManageSupplierBalance::CHANNELS)->required()
+                ->visible(fn (Get $get) => $get('operation') === 'pay' && $this->showsNativePayments()),
+            TextInput::make('invoice_credit_minor')->label('Supplier-confirmed credit in invoice minor units (optional)')->integer()->minValue(1)
+                ->visible(fn (Get $get) => $get('operation') === 'pay' && $this->showsNativePayments()),
+            TextInput::make('credit_reason')->label('Reason if the confirmed credit differs')->maxLength(250)
+                ->visible(fn (Get $get) => $get('operation') === 'pay' && $this->showsNativePayments()),
             Select::make('payment_source')->options(['till'=>'From the till','external'=>'Outside the till'])->required()
                 ->visible(fn (Get $get) => $get('operation') === 'pay'),
             Select::make('payment_id')->label('Payment to reverse')->required()
@@ -70,6 +79,11 @@ class SupplierBalances extends Page
             Toggle::make('confirm_cross_day_cash')->label('If reversing earlier-day till cash, confirm this difference is not in today’s opening count')
                 ->visible(fn (Get $get) => $get('operation') === 'reverse'),
         ])->statePath('data');
+    }
+
+    private function showsNativePayments(): bool
+    {
+        return NativeTill::enabled(ShopSetting::query()->find(ShopSetting::ID));
     }
 
     public function save(ManageSupplierBalance $action): void
@@ -90,8 +104,9 @@ class SupplierBalances extends Page
         abort_unless(static::canAccess(), 403);
         return Purchase::query()->whereDoesntHave('voidRecord')->with('supplier')->withSum('payments', 'amount_delta_minor')
             ->get()->groupBy('supplier_id')->map(function ($purchases) {
-                $net = $purchases->sum(fn (Purchase $p) => $p->total_minor - (int) $p->payments_sum_amount_delta_minor);
-                return ['supplier'=>$purchases->first()->supplier, 'outstanding'=>$net];
+                $totals = $purchases->groupBy(fn (Purchase $p) => $p->invoice_currency ?? 'legacy shop currency')
+                    ->map(fn ($invoices) => (string) $invoices->reduce(fn (\Brick\Math\BigInteger $sum, Purchase $p) => $sum->plus($p->invoiceTotalMinor() - (int) $p->payments_sum_amount_delta_minor), \Brick\Math\BigInteger::zero()));
+                return ['supplier'=>$purchases->first()->supplier, 'totals'=>$totals];
             })->sortBy(fn ($row) => $row['supplier']->name);
     }
 

@@ -38,19 +38,35 @@ class Purchase extends Model
         return (int) $this->payments()->sum('amount_delta_minor');
     }
 
+    protected $casts = ['native_total_minor' => 'integer', 'exchange_rate_snapshot' => 'array'];
+
+    public function invoiceTotalMinor(): int
+    {
+        return $this->native_total_minor ?? $this->total_minor;
+    }
+
     public function outstandingMinor(): int
     {
-        return $this->voidRecord()->exists() ? 0 : $this->total_minor - $this->paidMinor();
+        return $this->voidRecord()->exists() ? 0 : $this->invoiceTotalMinor() - $this->paidMinor();
     }
 
     public function receivedQuantity(int $productId): int
     {
-        return (int) StockReceiptLine::query()
+        return (int) $this->activeReceivedLines($productId)->sum('stock_receipt_lines.quantity');
+    }
+
+    public function receivedBaseMinor(int $productId): int
+    {
+        return (int) $this->activeReceivedLines($productId)->sum('stock_receipt_lines.base_total_minor');
+    }
+
+    private function activeReceivedLines(int $productId): \Illuminate\Database\Eloquent\Builder
+    {
+        return StockReceiptLine::query()
             ->join('stock_receipts', 'stock_receipts.id', '=', 'stock_receipt_lines.stock_receipt_id')
             ->where('stock_receipts.purchase_id', $this->id)
             ->where('stock_receipt_lines.product_id', $productId)
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('posting_reversals')
-                ->where('original_type', 'stock_receipt')->whereColumn('original_id', 'stock_receipts.id'))
-            ->sum('stock_receipt_lines.quantity');
+                ->where('original_type', 'stock_receipt')->whereColumn('original_id', 'stock_receipts.id'));
     }
 }

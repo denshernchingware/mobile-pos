@@ -21,9 +21,10 @@
                 <strong>{{ $purchase->supplier->name }} / {{ $purchase->reference }}</strong>
                 @if ($purchase->voidRecord) <p>Voided: {{ $purchase->voidRecord->reason }}</p> @endif
                 @if ($purchase->replaces_purchase_id) <p>Replacement for purchase #{{ $purchase->replaces_purchase_id }}</p> @endif
-                <p>{{ $purchase->business_date }} · Total {{ $purchase->total_minor }} minor units</p>
+                <p>{{ $purchase->business_date }} · Total {{ $purchase->invoiceTotalMinor() }} {{ $purchase->invoice_currency ?? 'legacy shop currency' }} minor units
+                    @if ($purchase->invoice_currency === 'ZWG') (frozen USD value {{ $purchase->total_minor }} minor units) @endif</p>
                 @foreach ($purchase->lines as $line)
-                    <p>{{ $line->product->name }}: {{ $purchase->receivedQuantity($line->product_id) }} of {{ $line->quantity }} received at {{ $line->unit_cost_minor }} minor units ordered per unit</p>
+                    <p>{{ $line->product->name }}: {{ $purchase->receivedQuantity($line->product_id) }} of {{ $line->quantity }} received at {{ $line->native_unit_cost_minor ?? $line->unit_cost_minor }} minor units ordered per unit</p>
                 @endforeach
             </article>
         @empty

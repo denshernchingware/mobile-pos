@@ -33,9 +33,10 @@ final class UpdateShopSettings
                 return $settings;
             }
 
-            if ($settings->isDirty(['currency', 'timezone']) && (\App\Models\InventoryMovement::query()->exists() || \App\Models\TillDay::query()->exists() || \App\Models\OperatingExpense::query()->exists())) {
+            if ($settings->isDirty(['currency', 'timezone']) && (\App\Models\InventoryMovement::query()->exists() || \App\Models\TillDay::query()->exists() || \App\Models\OperatingExpense::query()->exists()
+                || \App\Models\Purchase::query()->whereNotNull('invoice_currency')->exists())) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
-                    'currency' => 'Currency and timezone cannot change once inventory, a till day, or expenses have been posted.',
+                    'currency' => 'Currency and timezone cannot change once inventory, a till day, an expense, or a currency-tagged invoice has been posted.',
                 ]);
             }
 
